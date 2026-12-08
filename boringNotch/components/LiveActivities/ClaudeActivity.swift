@@ -337,81 +337,160 @@ struct ClaudeLiveActivity: View {
     private var itemSize: CGFloat { max(0, vm.effectiveClosedNotchHeight - 12) }
 
     var body: some View {
+        // Both side slots share one width so the black centre stays exactly
+        // over the camera cutout.
+        let slot = ClawdSprite.slotWidth(for: itemSize)
         HStack {
-            ClaudeMascot(state: state, size: itemSize)
-                .frame(width: itemSize, height: itemSize)
+            ClawdSprite(state: state, height: itemSize)
+                .frame(width: slot, height: itemSize)
 
             Rectangle()
                 .fill(.black)
                 .frame(width: vm.closedNotchSize.width - cornerRadiusInsets.closed.top)
 
             ClaudeIndicator(state: state, size: itemSize)
-                .frame(width: itemSize, height: itemSize)
+                .frame(width: slot, height: itemSize)
         }
         .frame(height: vm.effectiveClosedNotchHeight)
     }
 }
 
-struct ClaudeMascot: View {
+/// Clawd, drawn from the same 11×8 pixel grid as clawd.png, so it stays
+/// razor sharp at any notch size and its eyes, arms and legs can animate.
+/// Every rectangle lands on whole device pixels; nothing is resampled.
+struct ClawdSprite: View {
     let state: ClaudeActivityState
-    let size: CGFloat
+    let height: CGFloat
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
 
-    private static let sprite: NSImage? = NSImage(named: "clawd")
+    static let bodyColor = Color(red: 204 / 255, green: 123 / 255, blue: 94 / 255)
+    static let cols = 11
+    static let rows = 8
+    /// Source cells are a touch taller than wide (terminal-cell aspect).
+    static let cellAspect: CGFloat = 1.1
 
-    /// Largest whole-number multiple of the sprite's pixel height that fits,
-    /// so every source pixel maps to an exact block of screen pixels.
-    private var spriteSize: CGSize {
-        guard let image = Self.sprite,
-              let rep = image.representations.first, rep.pixelsHigh > 0
-        else { return CGSize(width: size, height: size) }
-        let pxW = CGFloat(rep.pixelsWide), pxH = CGFloat(rep.pixelsHigh)
-        let fitScreenPx = size * displayScale / max(pxW, pxH)
-        let multiple = fitScreenPx >= 1 ? floor(fitScreenPx) : fitScreenPx
-        return CGSize(width: pxW * multiple / displayScale, height: pxH * multiple / displayScale)
+    /// Width of each side slot in the closed notch: wide enough for the
+    /// sprite, rounded up so layout and chin width agree.
+    static func slotWidth(for height: CGFloat) -> CGFloat {
+        ceil(height / CGFloat(rows) / cellAspect * CGFloat(cols)) + 2
+    }
+
+    struct Pose {
+        var eyeDX: Int = 0          // device px
+        var eyeDY: Int = 0          // device px
+        var eyeOpen: CGFloat = 1    // 1 open … 0.25 blink / squint
+        var leftArmLift = 0         // cells (+ up, − droop)
+        var rightArmLift = 0
+        var liftedLegs: Set<Int> = []   // leg columns drawn one row short
+        var y: CGFloat = 0          // points (+ down)
+        var x: CGFloat = 0          // points
     }
 
     var body: some View {
-        TimelineView(.animation(paused: reduceMotion || state == .idle)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            sprite
-                .frame(width: spriteSize.width, height: spriteSize.height)
-                .offset(y: reduceMotion ? 0 : yOffset(at: t))
+        TimelineView(.animation(paused: reduceMotion)) { context in
+            let pose = reduceMotion ? Pose() : Self.pose(for: state, at: context.date.timeIntervalSinceReferenceDate)
+            Canvas(rendersAsynchronously: false) { ctx, size in
+                draw(pose, in: ctx, size: size)
+            }
         }
     }
 
-    @ViewBuilder
-    private var sprite: some View {
-        if let image = Self.sprite {
-            Image(nsImage: image)
-                .interpolation(.none)
-                .antialiased(false)
-                .resizable()
-        } else {
-            Image(systemName: "sparkle")
-                .resizable()
-                .scaledToFit()
-                .foregroundStyle(ClaudeIndicator.claudeOrange)
+    // MARK: Drawing
+
+    private func draw(_ pose: Pose, in ctx: GraphicsContext, size: CGSize) {
+        let s = max(displayScale, 1)
+        // Whole device pixels per cell.
+        let rowPx = max(1, floor(height * s / CGFloat(Self.rows)))
+        let colPx = max(1, (rowPx / Self.cellAspect).rounded())
+        let spriteW = colPx * CGFloat(Self.cols), spriteH = rowPx * CGFloat(Self.rows)
+        let originX = floor((size.width * s - spriteW) / 2 + pose.x * s)
+        let originY = floor((size.height * s - spriteH) / 2 + pose.y * s)
+
+        func rect(_ c: CGFloat, _ r: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
+            CGRect(x: (originX + c * colPx) / s, y: (originY + r * rowPx) / s,
+                   width: w * colPx / s, height: h * rowPx / s)
+        }
+        let fill = GraphicsContext.Shading.color(Self.bodyColor)
+
+        // Head + torso rows 0-5, cols 1-9.
+        ctx.fill(Path(rect(1, 0, 9, 6)), with: fill)
+        // Arms: two rows tall, normally rows 2-3.
+        ctx.fill(Path(rect(0, CGFloat(2 - pose.leftArmLift), 1, 2)), with: fill)
+        ctx.fill(Path(rect(10, CGFloat(2 - pose.rightArmLift), 1, 2)), with: fill)
+        // Legs: cols 1, 3, 7, 9, rows 6-7 (one row when lifted).
+        for leg in [1, 3, 7, 9] {
+            let h: CGFloat = pose.liftedLegs.contains(leg) ? 1 : 2
+            ctx.fill(Path(rect(CGFloat(leg), 6, 1, h)), with: fill)
+        }
+        // Eyes: one cell each at cols 2 and 8, row 2. Blinks/squints shrink
+        // toward the middle, snapped to whole pixels.
+        let eyeH = max(1, (rowPx * pose.eyeOpen).rounded())
+        for col in [2, 8] {
+            let x = originX + CGFloat(col) * colPx + CGFloat(pose.eyeDX)
+            let y = originY + 2 * rowPx + floor((rowPx - eyeH) / 2) + CGFloat(pose.eyeDY)
+            ctx.fill(Path(CGRect(x: x / s, y: y / s, width: colPx / s, height: eyeH / s)),
+                     with: .color(.black))
         }
     }
 
-    /// Movement only — the sprite itself is never resampled or warped.
-    /// Kept within ±2.5pt so it stays inside the 6pt margin above and below.
-    private func yOffset(at t: TimeInterval) -> CGFloat {
-        let snap: (CGFloat) -> CGFloat = { ($0 * displayScale).rounded() / displayScale }
+    // MARK: Animation
+
+    /// Pose as a pure function of time, so there's no animation state to
+    /// get stuck. Movement stays within ±3pt so it never leaves the pill.
+    static func pose(for state: ClaudeActivityState, at t: TimeInterval) -> Pose {
+        var p = Pose()
+        func cycle(_ period: Double) -> Double { t.truncatingRemainder(dividingBy: period) / period }
+
         switch state {
         case .working:
-            // Gentle 1.4s bob.
-            return snap(sin(t * 2 * .pi / 1.4) * 1.0)
+            // Thinking: gentle bob, feet shuffling, eyes drifting up and
+            // across as if pondering, the odd blink.
+            p.y = (sin(t * 2 * .pi / 1.4) * 1.0).rounded()
+            p.liftedLegs = cycle(0.8) < 0.5 ? [1, 7] : [3, 9]
+            let look = cycle(4.0)
+            if look < 0.25 { p.eyeDX = 0; p.eyeDY = 0 }
+            else if look < 0.5 { p.eyeDX = 1; p.eyeDY = -1 }
+            else if look < 0.75 { p.eyeDX = -1; p.eyeDY = -1 }
+            else { p.eyeDX = 0; p.eyeDY = -1 }
+            if cycle(3.3) > 0.95 { p.eyeOpen = 0.25 }
+
         case .needsInput:
-            // A quick hop every 0.9s, resting in between.
-            let phase = t.truncatingRemainder(dividingBy: 0.9) / 0.9
-            guard phase < 0.4 else { return 0 }
-            return snap(-sin(phase / 0.4 * .pi) * 2.5)
-        case .idle, .done, .error:
-            return 0
+            // Waiting on you: hops with feet tucked and waves both arms.
+            let hop = cycle(0.9)
+            if hop < 0.4 {
+                p.y = -(sin(hop / 0.4 * .pi) * 3).rounded()
+                p.liftedLegs = [1, 3, 7, 9]
+            }
+            let wave = cycle(0.6) < 0.5
+            p.leftArmLift = wave ? 1 : 0
+            p.rightArmLift = wave ? 0 : 1
+
+        case .done:
+            // Finished: happy squint, arms up, little celebration hops.
+            let hop = cycle(0.6)
+            if hop < 0.45 {
+                p.y = -(sin(hop / 0.45 * .pi) * 2.5).rounded()
+                p.liftedLegs = [1, 3, 7, 9]
+            }
+            p.leftArmLift = 1
+            p.rightArmLift = 1
+            p.eyeOpen = 0.4
+            p.eyeDY = -1
+
+        case .error:
+            // Something broke: arms droop, eyes go flat, a short shiver.
+            p.leftArmLift = -1
+            p.rightArmLift = -1
+            p.eyeOpen = 0.3
+            p.eyeDY = 1
+            if cycle(1.5) < 0.3 { p.x = cycle(0.1) < 0.5 ? -1 : 1 }
+
+        case .idle:
+            break
         }
+        return p
     }
 }
 
