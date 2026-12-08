@@ -46,8 +46,8 @@ final class ClaudeActivityManager: ObservableObject {
     /// Loopback port the hook script posts to. Must match notch-ping.sh.
     static let port: UInt16 = 47823
 
-    /// How long the done / error flash stays up.
-    static let flashDuration: TimeInterval = 3
+    /// How long the done check / error X stays up.
+    static let flashDuration: TimeInterval = 5
     /// A working session with no tool running and no events for this long is
     /// treated as finished (covers Esc-interrupted turns, which send no Stop).
     static let workingTimeout: TimeInterval = 120
