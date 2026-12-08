@@ -1,0 +1,59 @@
+name: "Local build (ad-hoc signed)"
+# Builds Boring Notch with an ad-hoc signature (no Apple account / team).
+# The result only runs on the Mac it's installed on, which is all we need.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude-activity]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select newest Xcode 26
+        run: |
+          XCODE_PATH="$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          echo "Using $XCODE_PATH"
+          sudo xcode-select -s "$XCODE_PATH"
+          xcodebuild -version
+
+      - name: Build (Release, ad-hoc)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project boringNotch.xcodeproj \
+            -scheme boringNotch \
+            -configuration Release \
+            -derivedDataPath build \
+            -destination "generic/platform=macOS" \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=- \
+            DEVELOPMENT_TEAM= \
+            PROVISIONING_PROFILE_SPECIFIER= \
+            | tee build.log | grep -E "error:|warning: .*Claude|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" build.log
+
+      - name: Show errors
+        if: failure()
+        run: grep -n "error:" build.log | head -60 || true
+
+      - name: Package
+        run: |
+          APP="$(find build/Build/Products/Release -maxdepth 1 -name '*.app' | head -1)"
+          echo "App: $APP"
+          codesign -dv --entitlements - "$APP" 2>&1 | head -40
+          ditto -c -k --keepParent "$APP" BoringNotch.zip
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: BoringNotch-app
+          path: BoringNotch.zip
+          retention-days: 14
