@@ -80,7 +80,9 @@ struct DynamicNotchApp: App {
                 }
                 NSLog("Failed to migrate legacy Boring Notch app bundle at %@", sourceURL.path)
             }
-            updaterController.startUpdater()
+            // Custom Claude Code build: never start Sparkle, so an official
+            // release can't check for, download or replace this build.
+            _ = updaterController
         }
     }
 

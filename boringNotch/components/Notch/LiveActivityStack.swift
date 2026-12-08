@@ -22,11 +22,15 @@ import SwiftUI
 /// iOS separates them from live activities.
 enum LiveActivityItem: Identifiable, Equatable {
     case notification(SystemNotification)
+    case claude(ClaudeActivityState)
     case music
 
     var id: String {
         switch self {
         case .notification(let notification): "notification-\(notification.id)"
+        // One stable id across states, so a state change animates in place
+        // instead of sliding a new card in.
+        case .claude: "claude"
         case .music: "music"
         }
     }

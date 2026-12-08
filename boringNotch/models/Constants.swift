@@ -509,6 +509,9 @@ extension Defaults.Keys {
     // MARK: Notifications
     /// Off by default: mirroring banners needs Accessibility access.
     static let notificationLiveActivity = Key<Bool>("notificationLiveActivity", default: false)
+    // MARK: Claude Code
+    /// Listens on 127.0.0.1 for Claude Code hook pings and shows the mascot.
+    static let claudeActivityEnabled = Key<Bool>("claudeActivityEnabled", default: true)
     static let notificationsFromAllApps = Key<Bool>("notificationsFromAllApps", default: false)
     static let notificationAllowedApps = Key<Set<String>>(
         "notificationAllowedApps",
