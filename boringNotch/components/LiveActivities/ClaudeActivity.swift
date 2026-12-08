@@ -528,20 +528,19 @@ struct ClaudeIndicator: View {
         .animation(.smooth(duration: 0.25), value: state)
     }
 
-    /// Three dots that brighten in turn.
+    /// Claude Code's own terminal spinner: the star glyph breathes
+    /// · ✢ ✳ ✶ ✻ ✽ and back again, in Claude orange.
+    static let spinnerFrames = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"]
+
     private var workingDots: some View {
-        TimelineView(.animation(paused: reduceMotion)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            HStack(spacing: size * 0.09) {
-                ForEach(0..<3, id: \.self) { i in
-                    let wave = reduceMotion ? 1 : (sin((t * 2 * .pi / 1.1) - Double(i) * 0.9) + 1) / 2
-                    Circle()
-                        .fill(Self.claudeOrange)
-                        .frame(width: size * 0.18, height: size * 0.18)
-                        .opacity(0.35 + 0.65 * wave)
-                        .scaleEffect(0.8 + 0.25 * wave)
-                }
-            }
+        TimelineView(.periodic(from: .now, by: 0.12)) { context in
+            let frames = Self.spinnerFrames
+            let i = reduceMotion ? 3 : Int(context.date.timeIntervalSinceReferenceDate / 0.12) % frames.count
+            Text(frames[i])
+                .font(.system(size: size * 0.85, weight: .bold, design: .monospaced))
+                .foregroundStyle(Self.claudeOrange)
+                .frame(width: size, height: size)
+                .minimumScaleFactor(0.5)
         }
     }
 
